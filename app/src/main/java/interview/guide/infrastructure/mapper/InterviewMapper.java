@@ -4,60 +4,101 @@ import interview.guide.modules.interview.model.InterviewAnswerEntity;
 import interview.guide.modules.interview.model.InterviewDetailDTO;
 import interview.guide.modules.interview.model.InterviewReportDTO;
 import interview.guide.modules.interview.model.InterviewSessionEntity;
-import org.mapstruct.Mapper;
-import org.mapstruct.Mapping;
-import org.mapstruct.MappingTarget;
-import org.mapstruct.Named;
-import org.mapstruct.ReportingPolicy;
+import org.springframework.stereotype.Component;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
 
 /**
- * 面试相关的对象映射器
- * 使用MapStruct自动生成转换代码
+ * 面试相关的对象映射。
  * <p>
- * 注意：JSON字段需要在Service层手动处理
+ * 原为 MapStruct 接口；在部分 IDE/注解处理环境下，生成代码中对 {@link java.util.ArrayList}（尤其配合
+ * {@code List<String>} 等）会触发 “erroneous element ArrayList”，导致实现类无法生成。此处改为手写
+ * Spring {@code @Component}，逻辑与原 {@code InterviewMapperImpl} 一致。
+ * <p>
+ * JSON 字段仍在 Service 层解析后传入 {@link #toDetailDTO} 等。
  */
-@Mapper(componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE)
-public interface InterviewMapper {
+@Component
+public class InterviewMapper {
 
     // ========== QuestionEvaluation 映射 ==========
 
-    /**
-     * 将面试答案实体转换为问题评估详情
-     */
-    @Mapping(target = "questionIndex", source = "questionIndex", qualifiedByName = "nullIndexToZero")
-    @Mapping(target = "question", source = "question")
-    @Mapping(target = "category", source = "category")
-    @Mapping(target = "userAnswer", source = "userAnswer")
-    @Mapping(target = "score", source = "score", qualifiedByName = "nullScoreToZero")
-    @Mapping(target = "feedback", source = "feedback")
-    InterviewReportDTO.QuestionEvaluation toQuestionEvaluation(InterviewAnswerEntity entity);
+    public InterviewReportDTO.QuestionEvaluation toQuestionEvaluation(InterviewAnswerEntity entity) {
+        if (entity == null) {
+            return null;
+        }
+        return new InterviewReportDTO.QuestionEvaluation(
+            nullIndexToZero(entity.getQuestionIndex()),
+            entity.getQuestion(),
+            entity.getCategory(),
+            entity.getUserAnswer(),
+            nullScoreToZero(entity.getScore()),
+            entity.getFeedback()
+        );
+    }
 
-    /**
-     * 批量转换面试答案实体
-     */
-    List<InterviewReportDTO.QuestionEvaluation> toQuestionEvaluations(List<InterviewAnswerEntity> entities);
+    public List<InterviewReportDTO.QuestionEvaluation> toQuestionEvaluations(List<InterviewAnswerEntity> entities) {
+        if (entities == null) {
+            return null;
+        }
+        List<InterviewReportDTO.QuestionEvaluation> list = new ArrayList<>(entities.size());
+        for (InterviewAnswerEntity interviewAnswerEntity : entities) {
+            list.add(toQuestionEvaluation(interviewAnswerEntity));
+        }
+        return list;
+    }
 
     // ========== AnswerDetailDTO 映射 ==========
 
-    /**
-     * InterviewAnswerEntity 转换为 AnswerDetailDTO
-     * 注意：keyPoints 需要从 JSON 解析后传入
-     */
-    @Mapping(target = "keyPoints", source = "keyPoints")
-    InterviewDetailDTO.AnswerDetailDTO toAnswerDetailDTO(
+    public InterviewDetailDTO.AnswerDetailDTO toAnswerDetailDTO(
         InterviewAnswerEntity entity,
         List<String> keyPoints
-    );
+    ) {
+        if (entity == null && keyPoints == null) {
+            return null;
+        }
+        Integer questionIndex = null;
+        String question = null;
+        String category = null;
+        String userAnswer = null;
+        Integer score = null;
+        String feedback = null;
+        String referenceAnswer = null;
+        LocalDateTime answeredAt = null;
+        if (entity != null) {
+            questionIndex = entity.getQuestionIndex();
+            question = entity.getQuestion();
+            category = entity.getCategory();
+            userAnswer = entity.getUserAnswer();
+            score = entity.getScore();
+            feedback = entity.getFeedback();
+            referenceAnswer = entity.getReferenceAnswer();
+            answeredAt = entity.getAnsweredAt();
+        }
+        List<String> keyPointsCopy = null;
+        if (keyPoints != null) {
+            keyPointsCopy = new ArrayList<>(keyPoints);
+        }
+        return new InterviewDetailDTO.AnswerDetailDTO(
+            questionIndex,
+            question,
+            category,
+            userAnswer,
+            score,
+            feedback,
+            referenceAnswer,
+            keyPointsCopy,
+            answeredAt
+        );
+    }
 
-    /**
-     * 批量转换（需要在 Service 层处理 JSON）
-     */
-    default List<InterviewDetailDTO.AnswerDetailDTO> toAnswerDetailDTOList(
+    public List<InterviewDetailDTO.AnswerDetailDTO> toAnswerDetailDTOList(
         List<InterviewAnswerEntity> entities,
-        java.util.function.Function<InterviewAnswerEntity, List<String>> keyPointsExtractor
+        Function<InterviewAnswerEntity, List<String>> keyPointsExtractor
     ) {
         return entities.stream()
             .map(e -> toAnswerDetailDTO(e, keyPointsExtractor.apply(e)))
@@ -66,12 +107,7 @@ public interface InterviewMapper {
 
     // ========== InterviewDetailDTO 映射 ==========
 
-    /**
-     * InterviewSessionEntity 转换为 InterviewDetailDTO。
-     * 使用 default 手写而非 MapStruct 生成：多参数 + {@code List<Object>} 会导致部分环境下
-     * MapStruct 生成 {@code new ArrayList<>(list)} 时触发 “erroneous element ArrayList” 的注解处理错误。
-     */
-    default InterviewDetailDTO toDetailDTO(
+    public InterviewDetailDTO toDetailDTO(
         InterviewSessionEntity session,
         List<Object> questions,
         List<String> strengths,
@@ -130,33 +166,18 @@ public interface InterviewMapper {
 
     // ========== InterviewSessionEntity 更新映射 ==========
 
-    /**
-     * 从 InterviewReportDTO 更新 InterviewSessionEntity
-     * 注意：JSON 字段需要在 Service 层单独设置
-     */
-    @Mapping(target = "id", ignore = true)
-    @Mapping(target = "sessionId", ignore = true)
-    @Mapping(target = "resume", ignore = true)
-    @Mapping(target = "totalQuestions", ignore = true)
-    @Mapping(target = "currentQuestionIndex", ignore = true)
-    @Mapping(target = "questionsJson", ignore = true)
-    @Mapping(target = "strengthsJson", ignore = true)
-    @Mapping(target = "improvementsJson", ignore = true)
-    @Mapping(target = "referenceAnswersJson", ignore = true)
-    @Mapping(target = "answers", ignore = true)
-    @Mapping(target = "createdAt", ignore = true)
-    @Mapping(target = "status", ignore = true)
-    @Mapping(target = "completedAt", ignore = true)
-    void updateSessionFromReport(InterviewReportDTO report, @MappingTarget InterviewSessionEntity session);
+    public void updateSessionFromReport(InterviewReportDTO report, InterviewSessionEntity session) {
+        if (report == null) {
+            return;
+        }
+        session.setOverallScore(report.overallScore());
+        session.setOverallFeedback(report.overallFeedback());
+    }
 
     // ========== 面试历史列表项映射 ==========
 
-    /**
-     * InterviewSessionEntity 转换为简要信息 Map
-     * 用于 ResumeDetailDTO 中的面试历史列表
-     */
-    default java.util.Map<String, Object> toInterviewHistoryItem(InterviewSessionEntity session) {
-        java.util.Map<String, Object> map = new java.util.LinkedHashMap<>();
+    public Map<String, Object> toInterviewHistoryItem(InterviewSessionEntity session) {
+        Map<String, Object> map = new LinkedHashMap<>();
         map.put("id", session.getId());
         map.put("sessionId", session.getSessionId());
         map.put("totalQuestions", session.getTotalQuestions());
@@ -169,25 +190,18 @@ public interface InterviewMapper {
         return map;
     }
 
-    /**
-     * 批量转换面试历史
-     */
-    default List<Object> toInterviewHistoryList(List<InterviewSessionEntity> sessions) {
+    public List<Object> toInterviewHistoryList(List<InterviewSessionEntity> sessions) {
         return sessions.stream()
             .map(this::toInterviewHistoryItem)
             .map(m -> (Object) m)
             .toList();
     }
 
-    // ========== 工具方法 ==========
-
-    @Named("nullIndexToZero")
-    default int nullIndexToZero(Integer value) {
+    private static int nullIndexToZero(Integer value) {
         return value != null ? value : 0;
     }
 
-    @Named("nullScoreToZero")
-    default int nullScoreToZero(Integer value) {
+    private static int nullScoreToZero(Integer value) {
         return value != null ? value : 0;
     }
 }
