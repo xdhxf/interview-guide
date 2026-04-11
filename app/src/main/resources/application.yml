@@ -1,0 +1,139 @@
+# AI Interview Platform Configuration
+# 智能AI面试官平台配置
+
+server:
+  port: 8080
+
+spring:
+  application:
+    name: ai-interview-platform
+
+  # 启用虚拟线程 (Java 21+)
+  # 显著提升 I/O 密集型场景的并发能力，特别适合 AI 调用和 SSE 长连接
+  threads:
+    virtual:
+      enabled: true
+
+  # PostgreSQL（默认密码与 docker-compose.yml 中 postgres 一致；若不同请设置环境变量 POSTGRES_PASSWORD）
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:interview_guide}
+    username: ${POSTGRES_USER:postgres}
+    password: ${POSTGRES_PASSWORD:123456}
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: create #首次启动用 create，表创建成功后，改回 update
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+        format_sql: true
+
+  servlet:
+    multipart:
+      enabled: true
+      max-file-size: 50MB  # 支持知识库上传（简历限制在业务层检查）
+      max-request-size: 50MB
+  
+
+  # Redisson配置 (使用 spring.redis.redisson，参考官方文档)
+  redis:
+    redisson:
+      config: |
+        singleServerConfig:
+          address: "redis://${REDIS_HOST:localhost}:${REDIS_PORT:6379}"
+          database: 0
+          connectionMinimumIdleSize: 10
+          connectionPoolSize: 64
+          subscriptionConnectionMinimumIdleSize: 1
+          subscriptionConnectionPoolSize: 50
+  
+  # Spring AI - 阿里云DashScope (OpenAI兼容模式)
+  ai:
+    openai:
+      base-url: https://dashscope.aliyuncs.com/compatible-mode
+      # 从环境变量读取，勿把真实 Key 写入仓库。获取：https://help.aliyun.com/zh/model-studio/get-api-key
+      api-key: ${AI_BAILIAN_API_KEY}
+      chat:
+        options:
+          model: ${AI_MODEL:qwen-plus}
+          temperature: 0.2
+      # Embedding模型配置 - 使用text-embedding-v3
+      embedding:
+        options:
+          model: text-embedding-v3
+    # 禁用自动重试机制，让异常立即返回
+    retry:
+      max-attempts: 1  # 不重试，失败立即返回
+      on-client-errors: false
+    # PostgreSQL Vector Store配置
+    vectorstore:
+      pgvector:
+        index-type: HNSW
+        distance-type: COSINE_DISTANCE
+        dimensions: 1024  # text-embedding-v3实际生成的向量维度
+        initialize-schema: true # 开发环境设置为 true，方便快速启动。生产环境设置为 false，手动管理数据库 schema，避免意外变更。
+        remove-existing-vector-store-table: false  # 保留现有表和数据
+
+# Application custom configuration
+app:
+  ai:
+    # 结构化输出重试次数（用于 BeanOutputConverter 解析失败时的业务层重试）
+    structured-max-attempts: ${APP_AI_STRUCTURED_MAX_ATTEMPTS:2}
+    # 重试时是否将上次错误原因注入提示词，帮助模型定向修复输出
+    structured-include-last-error: ${APP_AI_STRUCTURED_INCLUDE_LAST_ERROR:true}
+    rag:
+      rewrite:
+        enabled: ${APP_AI_RAG_REWRITE_ENABLED:true}
+      search:
+        short-query-length: ${APP_AI_RAG_SHORT_QUERY_LENGTH:4}
+        topk-short: ${APP_AI_RAG_TOPK_SHORT:20}
+        topk-medium: ${APP_AI_RAG_TOPK_MEDIUM:12}
+        topk-long: ${APP_AI_RAG_TOPK_LONG:8}
+        min-score-short: ${APP_AI_RAG_MIN_SCORE_SHORT:0.18}
+        min-score-default: ${APP_AI_RAG_MIN_SCORE_DEFAULT:0.28}
+  # LangGraph4j ReAct 智能体（思考 / 工具调度 / 评估 / 收尾）
+  agent:
+    max-iterations: ${APP_AGENT_MAX_ITERATIONS:8}
+    rag:
+      tool-top-k: ${APP_AGENT_RAG_TOOL_TOP_K:6}
+      tool-min-score: ${APP_AGENT_RAG_TOOL_MIN_SCORE:0.25}
+    external:
+      # 联网检索默认开启；与 docker-compose 中 searxng 宿主机端口 8088 一致。SearX 若开在 8081 等其它端口请设 APP_AGENT_EXTERNAL_SEARX_BASE_URL
+      enabled: ${APP_AGENT_EXTERNAL_ENABLED:true}
+      # 示例：https://api.example.com/search?q={query} 或固定地址由服务端拼接 ?q=
+      base-url: ${APP_AGENT_EXTERNAL_BASE_URL:}
+      # SearXNG 根地址（无尾斜杠）。建议 127.0.0.1 避免 IPv6 解析问题；本地先 docker compose up -d searxng
+      # 若 Spring 在 WSL2、Docker Desktop 在 Windows 且本机回环端口不通，可改为 Windows 宿主机 IP 与对应端口
+      searx-base-url: ${APP_AGENT_EXTERNAL_SEARX_BASE_URL:http://127.0.0.1:8088}
+      search-per-channel: ${APP_AGENT_EXTERNAL_SEARCH_PER_CHANNEL:8}
+      request-timeout-seconds: ${APP_AGENT_EXTERNAL_REQUEST_TIMEOUT_SECONDS:14}
+      # 问答流式：提问后与 ReAct 并行拉取联网汇编并拼入大模型（默认开启；关闭可设 false）
+      auto-inject-rag-context: ${APP_AGENT_EXTERNAL_AUTO_INJECT_RAG_CONTEXT:true}
+      final-prompt-web-max-chars: ${APP_AGENT_EXTERNAL_FINAL_PROMPT_WEB_MAX_CHARS:12000}
+  interview:
+    follow-up-count: ${APP_INTERVIEW_FOLLOW_UP_COUNT:1}
+    # 模拟面试：按意向公司/岗位联网检索后写入出题提示词的最大字符数
+    job-search-context-max-chars: ${APP_INTERVIEW_JOB_SEARCH_CONTEXT_MAX_CHARS:8000}
+    evaluation:
+      batch-size: ${APP_INTERVIEW_EVALUATION_BATCH_SIZE:8}
+  resume:
+    upload-dir: ${java.io.tmpdir}/ai-interview/resumes
+    allowed-types:
+      - application/pdf
+      - application/msword
+      - application/vnd.openxmlformats-officedocument.wordprocessingml.document
+      - text/plain
+
+  # RustFS (S3兼容) 存储配置
+  storage:
+    endpoint: ${APP_STORAGE_ENDPOINT:http://localhost:9000}
+    access-key: ${APP_STORAGE_ACCESS_KEY:UL3QPBjA0Zlovq12fWtb}
+    secret-key: ${APP_STORAGE_SECRET_KEY:hxf223613}
+    bucket: ${APP_STORAGE_BUCKET:interview-guide}
+    region: ${APP_STORAGE_REGION:us-east-1}
+  
+  # CORS配置 - React前端
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:5174,http://localhost:80}

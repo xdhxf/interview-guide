@@ -1,0 +1,26 @@
+# 与镜像内默认配置合并：必须开启 json，后端 /search?format=json 才能返回结果
+# 参考：https://docs.searxng.org/admin/settings/settings_search.html
+use_default_settings: true
+
+# 新版镜像拒绝默认 ultrasecretkey，未设置则进程直接退出
+server:
+  secret_key: "interview-guide-dev-replace-with-random-hex-in-prod"
+
+search:
+  default_lang: zh
+  formats:
+    - html
+    - json
+
+# 出站超时略放宽，避免引擎偶发慢导致空结果
+outgoing:
+  request_timeout: 20.0
+
+# 与默认引擎列表按 name 合并，显式打开常用通用搜索（视网络/地区仍可能个别不可用）
+engines:
+  - name: duckduckgo
+    disabled: false
+  - name: bing
+    disabled: false
+  - name: startpage
+    disabled: false
