@@ -92,3 +92,34 @@ export interface ReferenceAnswer {
   referenceAnswer: string;
   keyPoints: string[];
 }
+
+/** 单题即时评估：四维度 + 知识点分 + 智能体路由信号 */
+export interface AnswerEvaluationNextStepHints {
+  needKnowledgeSupplement: boolean;
+  weakFoundation: boolean;
+  logicDisorganized: boolean;
+  suggestSimplerQuestion: boolean;
+  suggestedRagQueries: string[];
+}
+
+export interface InterviewAnswerEvaluation {
+  questionIndex: number;
+  category: string;
+  questionType: string;
+  professionalismScore: number;
+  logicScore: number;
+  completenessScore: number;
+  rhetoricScore: number;
+  categoryKnowledgeScore: number;
+  gaps: string[];
+  answerVulnerabilities: string[];
+  optimizedAnswerScript: string;
+  knowledgeBaseContextUsed: boolean;
+  nextStepHints: AnswerEvaluationNextStepHints;
+}
+
+export interface EvaluateAnswerRequest {
+  questionIndex: number;
+  answerOverride?: string;
+  knowledgeBaseIds?: number[];
+}

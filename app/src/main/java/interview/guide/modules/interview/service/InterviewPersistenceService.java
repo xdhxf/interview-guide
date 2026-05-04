@@ -117,6 +117,27 @@ public class InterviewPersistenceService {
             sessionRepository.save(session);
         }
     }
+
+    /**
+     * 更新会话中的完整题目列表（例如动态插入追问后重编号）
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void updateSessionQuestions(String sessionId, List<InterviewQuestionDTO> questions) {
+        Optional<InterviewSessionEntity> sessionOpt = sessionRepository.findBySessionId(sessionId);
+        if (sessionOpt.isEmpty()) {
+            return;
+        }
+        try {
+            InterviewSessionEntity session = sessionOpt.get();
+            session.setTotalQuestions(questions.size());
+            session.setQuestionsJson(objectMapper.writeValueAsString(questions));
+            sessionRepository.save(session);
+            log.debug("会话题目列表已更新: sessionId={}, total={}", sessionId, questions.size());
+        } catch (JacksonException e) {
+            log.error("更新会话题目 JSON 失败: sessionId={}, {}", sessionId, e.getMessage(), e);
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "更新会话题目失败");
+        }
+    }
     
     /**
      * 保存面试答案

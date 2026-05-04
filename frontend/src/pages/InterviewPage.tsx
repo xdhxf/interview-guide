@@ -4,15 +4,16 @@ import {interviewApi} from '../api/interview';
 import ConfirmDialog from '../components/ConfirmDialog';
 import InterviewConfigPanel from '../components/InterviewConfigPanel';
 import InterviewChatPanel from '../components/InterviewChatPanel';
-import type {InterviewQuestion, InterviewSession} from '../types/interview';
+import type {InterviewAnswerEvaluation, InterviewQuestion, InterviewSession} from '../types/interview';
 
 type InterviewStage = 'config' | 'interview';
 
 interface Message {
-  type: 'interviewer' | 'user';
-  content: string;
+  type: 'interviewer' | 'user' | 'coach';
+  content?: string;
   category?: string;
   questionIndex?: number;
+  evaluation?: InterviewAnswerEvaluation;
 }
 
 interface InterviewProps {
@@ -168,20 +169,30 @@ export default function Interview({ resumeText, resumeId, onBack, onInterviewCom
 
     setIsSubmitting(true);
 
+    const submittedIndex = currentQuestion.questionIndex;
     const userMessage: Message = {
       type: 'user',
-      content: answer
+      content: answer.trim()
     };
     setMessages(prev => [...prev, userMessage]);
 
     try {
       const response = await interviewApi.submitAnswer({
         sessionId: session.sessionId,
-        questionIndex: currentQuestion.questionIndex,
+        questionIndex: submittedIndex,
         answer: answer.trim()
       });
 
       setAnswer('');
+
+      try {
+        const evaluation = await interviewApi.evaluateAnswer(session.sessionId, {
+          questionIndex: submittedIndex
+        });
+        setMessages(prev => [...prev, { type: 'coach', evaluation }]);
+      } catch (evalErr) {
+        console.warn('单题评估失败', evalErr);
+      }
 
       if (response.hasNextQuestion && response.nextQuestion) {
         setCurrentQuestion(response.nextQuestion);

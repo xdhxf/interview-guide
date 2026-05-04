@@ -59,6 +59,22 @@ public class VectorRepository {
             // 抛出异常以触发事务回滚
             throw new RuntimeException("删除向量数据失败", e);
         }
-    }    
+    }
+
+    /**
+     * 是否已存在相同知识库且相同关键词签名的向量行（关键词精确去重）。
+     */
+    public boolean existsKeywordSignature(Long knowledgeBaseId, String kwSig) {
+        if (kwSig == null || kwSig.isBlank()) {
+            return false;
+        }
+        String sql = """
+            SELECT COUNT(*) FROM vector_store
+            WHERE metadata->>'kb_id' = ?
+              AND metadata->>'kw_sig' = ?
+            """;
+        Number n = jdbcTemplate.queryForObject(sql, Number.class, knowledgeBaseId.toString(), kwSig);
+        return n != null && n.longValue() > 0;
+    }
 }
 

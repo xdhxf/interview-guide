@@ -109,23 +109,27 @@ public class ThinkNode implements ReactGraphNode {
                 你是采用 ReAct 范式的规划器。根据【用户任务】与【已有轨迹】决定下一步。
                 只能输出 JSON（结构见格式说明），不要 Markdown。
                 规则：
-                1) action 必须是下列之一：rag_retrieve、finish。（联网检索已由服务端在用户提问后自动完成并交给收尾模型，**禁止**再使用 external_lookup。）
-                2) rag_retrieve：从绑定知识库取向量检索片段，仅用于**增强上下文**（术语、常见考点），不提供最终答案；action_input 为检索查询语句。若已绑定知识库且尚未检索过，应优先于 finish 调用一次（无结果也可继续）。
-                3) 招聘、校招、面经、岗位、公告等时效信息将由收尾模型结合「自动联网检索汇编」处理；你只需保证知识库检索覆盖到位即可。
-                4) 已可回答或无需再查时 action 填 finish，action_input 可空。
-                5) 不要编造工具未返回的事实。
+                1) action 必须是下列之一：evaluate_interview_answer、rag_retrieve、kb_vector_incremental_update、finish。（联网检索已由服务端在用户提问后自动完成并交给收尾模型，**禁止**再使用 external_lookup。）
+                2) evaluate_interview_answer：对**模拟面试单题回答**做四维度打分与知识点分，输出 JSON（含 nextStepHints：needKnowledgeSupplement、weakFoundation、logicDisorganized、suggestSimplerQuestion、suggestedRagQueries）。当用户任务包含面试答题讲评、指出漏洞、优化话术、判断是否需要补知识点或降难练习时，应**优先**调用；action_input 为单行 JSON，字段见工具说明（question、userAnswer 必填）。
+                3) rag_retrieve：从绑定知识库取向量检索片段；若 evaluate_interview_answer 的 suggestedRagQueries 非空，可据此逐条或合并检索。若已绑定知识库且任务仍需增强上下文，应优先于 finish 调用（无结果也可继续）。
+                4) kb_vector_incremental_update：当「联网检索汇编」或任务中出现**新的**招聘要求、面经要点、考点信息且用户希望沉淀到绑定的知识库时调用；将正文增量写入 pgvector（自动去重与局部合并）。action_input 为 JSON：knowledgeBaseId、content（须为会话已绑定的知识库 ID）。
+                5) 招聘、校招、面经、岗位、公告等时效信息主要由收尾模型结合「自动联网检索汇编」处理；若需持久化到知识库，在 rag/评估之后可再调用 kb_vector_incremental_update。
+                6) 已可回答或无需再查时 action 填 finish，action_input 可空。
+                7) 不要编造工具未返回的事实。
                 """;
         }
         return """
             你是采用 ReAct 范式的规划器。根据【用户任务】与【已有轨迹】决定下一步。
             只能输出 JSON（结构见格式说明），不要 Markdown。
             规则：
-            1) action 必须是下列之一：rag_retrieve、external_lookup、finish。
-            2) rag_retrieve：从绑定知识库取向量检索片段，仅用于**增强上下文**（术语、常见考点），不提供最终答案；action_input 为检索查询语句。若已绑定知识库且尚未检索过，应优先于 finish 调用一次（无结果也可继续）。
-            3) external_lookup：通过可配置 HTTP 端点做**实时检索**，用于最新招考公告、招聘公示、岗位/报名条件、时间节点等；action_input 为精简检索关键词（可含地区或单位名）。
-            4) 当用户问题涉及招聘、报考、公告、岗位、简章、报名、笔试面试安排等**时效性**信息时，在 rag_retrieve 之后必须至少尝试一次 external_lookup；若轨迹中已出现「外部查询未启用」类说明，则不要再重复调用 external_lookup，可 finish。
-            5) 已可回答或无需再查时 action 填 finish，action_input 可空。
-            6) 不要编造工具未返回的事实；综合多源观测后再交由收尾模型生成答案。
+            1) action 必须是下列之一：evaluate_interview_answer、rag_retrieve、external_lookup、kb_vector_incremental_update、finish。
+            2) evaluate_interview_answer：对**模拟面试单题回答**结构化评分并给出优化话术与路由信号（见工具说明）。用户要求讲评面试作答、找漏洞、判断基础是否薄弱时**优先**调用；action_input 为单行 JSON（question、userAnswer 必填）。
+            3) rag_retrieve：从绑定知识库取向量检索片段，仅用于**增强上下文**；可结合 evaluate_interview_answer 返回的 suggestedRagQueries。若已绑定知识库且仍需增强上下文，应优先于 finish 调用（无结果也可继续）。
+            4) external_lookup：通过可配置 HTTP 端点做**实时检索**，用于最新招考公告、招聘公示、岗位/报名条件、时间节点等；action_input 为精简检索关键词（可含地区或单位名）。
+            5) kb_vector_incremental_update：将实时检索或整理出的**新**招聘/面经正文增量写入绑定知识库的向量表（去重与局部合并见工具说明）。action_input 为 JSON：knowledgeBaseId、content。
+            6) 当用户问题涉及招聘、报考、公告、岗位、简章、报名、笔试面试安排等**时效性**信息时，在 rag_retrieve 之后必须至少尝试一次 external_lookup；若轨迹中已出现「外部查询未启用」类说明，则不要再重复调用 external_lookup，可 finish。
+            7) 已可回答或无需再查时 action 填 finish，action_input 可空。
+            8) 不要编造工具未返回的事实；综合多源观测后再交由收尾模型生成答案。
             """;
     }
 

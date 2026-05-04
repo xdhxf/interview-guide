@@ -1,6 +1,6 @@
 # Input Data
 请根据以下候选人简历内容，并结合其**意向公司与岗位**及**联网检索到的公开岗位/招聘相关摘录**（若有），生成共 {questionCount} 个主问题。
-每个主问题必须额外生成 {followUpCount} 个追问。
+**追问不在本轮生成**：每个主问题的 `followUps` 字段必须为空数组 `[]`（系统将在候选人作答后根据其真实回答动态生成追问）。配置项 followUpCount={followUpCount} 仅作占位说明，请勿在本 JSON 中输出任何追问文案。
 
 ## 候选人意向
 - 意向公司：{targetCompany}

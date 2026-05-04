@@ -2,6 +2,8 @@ import { request } from './request';
 import type {
   CreateInterviewRequest,
   CurrentQuestionResponse,
+  EvaluateAnswerRequest,
+  InterviewAnswerEvaluation,
   InterviewReport,
   InterviewSession,
   SubmitAnswerRequest,
@@ -43,6 +45,17 @@ export const interviewApi = {
       {
         timeout: 180000, // 3分钟超时
       }
+    );
+  },
+
+  /**
+   * 单题作答即时评估（结构化分数、漏洞、优化话术、下一步路由建议）
+   */
+  async evaluateAnswer(sessionId: string, body: EvaluateAnswerRequest): Promise<InterviewAnswerEvaluation> {
+    return request.post<InterviewAnswerEvaluation>(
+      `/api/interview/sessions/${sessionId}/answer-evaluation`,
+      body,
+      { timeout: 180000 }
     );
   },
 

@@ -76,6 +76,25 @@ public class KnowledgeBaseVectorService {
             throw new RuntimeException("向量化知识库失败: " + e.getMessage(), e);
         }
     }
+
+    /**
+     * 增量写入已分块文档（不删除旧向量）。metadata 中需已含业务字段（如 kw_sig、source）；此处仅确保 kb_id。
+     */
+    @Transactional
+    public void addDocumentsIncremental(Long knowledgeBaseId, List<Document> documents) {
+        if (documents == null || documents.isEmpty()) {
+            return;
+        }
+        for (Document d : documents) {
+            d.getMetadata().put("kb_id", knowledgeBaseId.toString());
+        }
+        int total = documents.size();
+        for (int i = 0; i < total; i += MAX_BATCH_SIZE) {
+            int end = Math.min(i + MAX_BATCH_SIZE, total);
+            vectorStore.add(documents.subList(i, end));
+        }
+        log.info("增量写入向量: kbId={}, docs={}", knowledgeBaseId, total);
+    }
     
     /**
      * 基于多个知识库进行相似度搜索

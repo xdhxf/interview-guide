@@ -96,6 +96,12 @@ app:
   # LangGraph4j ReAct 智能体（思考 / 工具调度 / 评估 / 收尾）
   agent:
     max-iterations: ${APP_AGENT_MAX_ITERATIONS:8}
+    # 向量库增量写入（Agent 工具 kb_vector_incremental_update）
+    kb-incremental:
+      duplicate-similarity-threshold: ${APP_AGENT_KB_INCREMENTAL_DUP_SIM:0.85}
+      merge-candidate-min-similarity: ${APP_AGENT_KB_INCREMENTAL_MERGE_MIN:0.5}
+      dedup-top-k: ${APP_AGENT_KB_INCREMENTAL_DEDUP_TOPK:8}
+      min-delta-chars: ${APP_AGENT_KB_INCREMENTAL_MIN_DELTA:15}
     rag:
       tool-top-k: ${APP_AGENT_RAG_TOOL_TOP_K:6}
       tool-min-score: ${APP_AGENT_RAG_TOOL_MIN_SCORE:0.25}
@@ -118,6 +124,11 @@ app:
     job-search-context-max-chars: ${APP_INTERVIEW_JOB_SEARCH_CONTEXT_MAX_CHARS:8000}
     evaluation:
       batch-size: ${APP_INTERVIEW_EVALUATION_BATCH_SIZE:8}
+    # 单题即时评估（四维度 + 知识点分 + RAG 话术）
+    per-answer-eval:
+      rag-top-k: ${APP_INTERVIEW_PER_ANSWER_RAG_TOP_K:6}
+      rag-min-score: ${APP_INTERVIEW_PER_ANSWER_RAG_MIN_SCORE:0.22}
+      kb-excerpt-max-chars: ${APP_INTERVIEW_PER_ANSWER_KB_MAX_CHARS:12000}
   resume:
     upload-dir: ${java.io.tmpdir}/ai-interview/resumes
     allowed-types:

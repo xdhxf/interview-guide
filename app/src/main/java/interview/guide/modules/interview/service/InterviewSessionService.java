@@ -14,8 +14,10 @@ import org.springframework.stereotype.Service;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -30,6 +32,7 @@ public class InterviewSessionService {
 
     private final InterviewQuestionService questionService;
     private final AnswerEvaluationService evaluationService;
+    private final PerAnswerEvaluationService perAnswerEvaluationService;
     private final InterviewPersistenceService persistenceService;
     private final InterviewSessionCache sessionCache;
     private final ObjectMapper objectMapper;
@@ -285,48 +288,86 @@ public class InterviewSessionService {
             throw new BusinessException(ErrorCode.INTERVIEW_QUESTION_NOT_FOUND, "无效的问题索引: " + index);
         }
 
-        // 更新问题答案
+        int initialQuestionCount = questions.size();
+
         InterviewQuestionDTO question = questions.get(index);
         InterviewQuestionDTO answeredQuestion = question.withAnswer(request.answer());
-        questions.set(index, answeredQuestion);
 
-        // 移动到下一题
+        ArrayList<InterviewQuestionDTO> mutable = new ArrayList<>(questions);
+        mutable.set(index, answeredQuestion);
+
+        boolean nextSlotAlreadyFollowUp = index + 1 < mutable.size()
+            && mutable.get(index + 1).isFollowUp()
+            && Objects.equals(mutable.get(index + 1).parentQuestionIndex(), index);
+
+        if (questionService.getFollowUpCount() > 0 && !question.isFollowUp() && !nextSlotAlreadyFollowUp) {
+            List<String> followUpTexts = questionService.generateFollowUpsBasedOnAnswer(
+                session.getResumeText(), question, request.answer());
+            if (!followUpTexts.isEmpty()) {
+                int k = followUpTexts.size();
+                for (int i = 0; i < k; i++) {
+                    mutable.add(
+                        index + 1 + i,
+                        InterviewQuestionDTO.create(
+                            0,
+                            followUpTexts.get(i),
+                            question.type(),
+                            questionService.formatFollowUpCategory(question.category(), i + 1),
+                            true,
+                            index
+                        ));
+                }
+                questions = reindexQuestionsAfterInsertion(mutable, index, k);
+            } else {
+                questions = mutable;
+            }
+        } else {
+            questions = mutable;
+        }
+
         int newIndex = index + 1;
 
-        // 检查是否全部完成
         boolean hasNextQuestion = newIndex < questions.size();
         InterviewQuestionDTO nextQuestion = hasNextQuestion ? questions.get(newIndex) : null;
 
         SessionStatus newStatus = hasNextQuestion ? SessionStatus.IN_PROGRESS : SessionStatus.COMPLETED;
 
-        // 更新 Redis 缓存
         sessionCache.updateQuestions(request.sessionId(), questions);
         sessionCache.updateCurrentIndex(request.sessionId(), newIndex);
         if (newStatus == SessionStatus.COMPLETED) {
             sessionCache.updateSessionStatus(request.sessionId(), SessionStatus.COMPLETED);
         }
 
-        // 保存答案到数据库
         try {
             persistenceService.saveAnswer(
                 request.sessionId(), index,
                 question.question(), question.category(),
-                request.answer(), 0, null  // 分数在报告生成时更新
+                request.answer(), 0, null
             );
+        } catch (Exception e) {
+            log.warn("保存答案到数据库失败: {}", e.getMessage());
+        }
+        if (questions.size() > initialQuestionCount && session.getResumeId() != null) {
+            try {
+                persistenceService.updateSessionQuestions(request.sessionId(), questions);
+            } catch (Exception e) {
+                log.warn("更新会话题目列表失败: {}", e.getMessage());
+            }
+        }
+        try {
             persistenceService.updateCurrentQuestionIndex(request.sessionId(), newIndex);
             persistenceService.updateSessionStatus(request.sessionId(),
                 newStatus == SessionStatus.COMPLETED
                     ? InterviewSessionEntity.SessionStatus.COMPLETED
                     : InterviewSessionEntity.SessionStatus.IN_PROGRESS);
 
-            // 如果是最后一题，设置评估状态为 PENDING 并触发异步评估
             if (!hasNextQuestion) {
                 persistenceService.updateEvaluateStatus(request.sessionId(), AsyncTaskStatus.PENDING, null);
                 evaluateStreamProducer.sendEvaluateTask(request.sessionId());
                 log.info("会话 {} 已完成所有问题，评估任务已入队", request.sessionId());
             }
         } catch (Exception e) {
-            log.warn("保存答案到数据库失败: {}", e.getMessage());
+            log.warn("更新会话进度或触发评估失败: {}", e.getMessage());
         }
 
         log.info("会话 {} 提交答案: 问题{}, 剩余{}题",
@@ -338,6 +379,72 @@ public class InterviewSessionService {
             newIndex,
             questions.size()
         );
+    }
+
+    /**
+     * 对指定题目的作答做即时结构化评估（可选传入知识库 ID 做 RAG 以增强话术）。
+     */
+    public InterviewAnswerEvaluationDTO evaluateAnswer(String sessionId, EvaluateInterviewAnswerRequest request) {
+        CachedSession session = getOrRestoreSession(sessionId);
+        List<InterviewQuestionDTO> questions = session.getQuestions(objectMapper);
+
+        int index = request.getQuestionIndex();
+        if (index < 0 || index >= questions.size()) {
+            throw new BusinessException(ErrorCode.INTERVIEW_QUESTION_NOT_FOUND, "无效的问题索引: " + index);
+        }
+
+        InterviewQuestionDTO q = questions.get(index);
+        String answer = request.getAnswerOverride() != null && !request.getAnswerOverride().isBlank()
+            ? request.getAnswerOverride().trim()
+            : q.userAnswer();
+
+        if (answer == null || answer.isBlank()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "该题尚无作答内容，无法评估");
+        }
+
+        String resume = session.getResumeText() == null ? "" : session.getResumeText();
+        String typeName = q.type() != null ? q.type().name() : "UNKNOWN";
+
+        return perAnswerEvaluationService.evaluate(
+            index,
+            q.question(),
+            answer,
+            q.category(),
+            typeName,
+            resume,
+            request.getKnowledgeBaseIds()
+        );
+    }
+
+    /**
+     * 在位置 insertAfterIndex 之后插入了 insertedCount 道题，为全表重分配 questionIndex，并修正追问的 parentQuestionIndex。
+     */
+    private List<InterviewQuestionDTO> reindexQuestionsAfterInsertion(
+        List<InterviewQuestionDTO> list,
+        int insertAfterIndex,
+        int insertedCount
+    ) {
+        List<InterviewQuestionDTO> out = new ArrayList<>(list.size());
+        for (int pos = 0; pos < list.size(); pos++) {
+            InterviewQuestionDTO q = list.get(pos);
+            Integer p = q.parentQuestionIndex();
+            Integer newParent = null;
+            if (q.isFollowUp() && p != null) {
+                newParent = p <= insertAfterIndex ? p : p + insertedCount;
+            }
+            out.add(new InterviewQuestionDTO(
+                pos,
+                q.question(),
+                q.type(),
+                q.category(),
+                q.userAnswer(),
+                q.score(),
+                q.feedback(),
+                q.isFollowUp(),
+                newParent
+            ));
+        }
+        return out;
     }
 
     /**

@@ -1,14 +1,15 @@
 import {useMemo, useRef} from 'react';
 import {motion} from 'framer-motion';
 import {Virtuoso, type VirtuosoHandle} from 'react-virtuoso';
-import type {InterviewQuestion, InterviewSession} from '../types/interview';
+import type {InterviewAnswerEvaluation, InterviewQuestion, InterviewSession} from '../types/interview';
 import {Send, User} from 'lucide-react';
 
 interface Message {
-  type: 'interviewer' | 'user';
-  content: string;
+  type: 'interviewer' | 'user' | 'coach';
+  content?: string;
   category?: string;
   questionIndex?: number;
+  evaluation?: InterviewAnswerEvaluation;
 }
 
 interface InterviewChatPanelProps {
@@ -146,6 +147,10 @@ export default function InterviewChatPanel({
 
 // 消息气泡组件
 function MessageBubble({ message }: { message: Message }) {
+  if (message.type === 'coach' && message.evaluation) {
+    return <CoachEvaluationBubble evaluation={message.evaluation} />;
+  }
+
   if (message.type === 'interviewer') {
     return (
       <motion.div
@@ -169,7 +174,7 @@ function MessageBubble({ message }: { message: Message }) {
           </div>
             <div
                 className="bg-slate-100 dark:bg-slate-700 rounded-2xl rounded-tl-none p-4 text-slate-800 dark:text-slate-200 leading-relaxed">
-            {message.content}
+            {message.content ?? ''}
           </div>
         </div>
       </motion.div>
@@ -184,7 +189,7 @@ function MessageBubble({ message }: { message: Message }) {
     >
       <div className="flex-1 max-w-[80%]">
         <div className="bg-primary-500 text-white rounded-2xl rounded-tr-none p-4 leading-relaxed">
-          {message.content}
+          {message.content ?? ''}
         </div>
       </div>
         <div
@@ -194,6 +199,101 @@ function MessageBubble({ message }: { message: Message }) {
           <circle cx="12" cy="7" r="4" stroke="currentColor" strokeWidth="2" />
         </svg>
       </div>
+    </motion.div>
+  );
+}
+
+function CoachEvaluationBubble({ evaluation }: { evaluation: InterviewAnswerEvaluation }) {
+  const h = evaluation.nextStepHints;
+  const scoreRow = [
+    { label: '专业度', v: evaluation.professionalismScore },
+    { label: '逻辑', v: evaluation.logicScore },
+    { label: '完整性', v: evaluation.completenessScore },
+    { label: '话术', v: evaluation.rhetoricScore },
+    { label: '知识点', v: evaluation.categoryKnowledgeScore }
+  ];
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="rounded-2xl border border-amber-200/80 dark:border-amber-700/50 bg-amber-50/90 dark:bg-amber-950/30 p-4 text-sm text-slate-800 dark:text-slate-200"
+    >
+      <div className="flex items-center gap-2 mb-3">
+        <span className="font-semibold text-amber-900 dark:text-amber-200">答题点评</span>
+        {evaluation.knowledgeBaseContextUsed && (
+          <span className="text-xs px-2 py-0.5 rounded-full bg-amber-200/60 dark:bg-amber-800/40 text-amber-900 dark:text-amber-100">
+            已结合知识库
+          </span>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-2 mb-3">
+        {scoreRow.map(({ label, v }) => (
+          <span
+            key={label}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/70 dark:bg-slate-800/80 text-xs font-medium"
+          >
+            {label}
+            <span className="text-primary-600 dark:text-primary-400">{v}</span>
+          </span>
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-1.5 mb-3 text-xs">
+        {h.needKnowledgeSupplement && (
+          <span className="px-2 py-0.5 rounded-md bg-orange-100 dark:bg-orange-900/40 text-orange-900 dark:text-orange-100">
+            需补知识点
+          </span>
+        )}
+        {h.weakFoundation && (
+          <span className="px-2 py-0.5 rounded-md bg-red-100 dark:bg-red-900/40 text-red-900 dark:text-red-100">
+            基础薄弱
+          </span>
+        )}
+        {h.logicDisorganized && (
+          <span className="px-2 py-0.5 rounded-md bg-rose-100 dark:bg-rose-900/40 text-rose-900 dark:text-rose-100">
+            逻辑待梳理
+          </span>
+        )}
+        {h.suggestSimplerQuestion && (
+          <span className="px-2 py-0.5 rounded-md bg-violet-100 dark:bg-violet-900/40 text-violet-900 dark:text-violet-100">
+            建议降难练习
+          </span>
+        )}
+      </div>
+      {evaluation.gaps.length > 0 && (
+        <div className="mb-2">
+          <div className="text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">遗漏 / 未说清</div>
+          <ul className="list-disc list-inside text-xs space-y-0.5 opacity-95">
+            {evaluation.gaps.map((g, i) => (
+              <li key={i}>{g}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {evaluation.answerVulnerabilities.length > 0 && (
+        <div className="mb-2">
+          <div className="text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">回答漏洞</div>
+          <ul className="list-disc list-inside text-xs space-y-0.5 opacity-95">
+            {evaluation.answerVulnerabilities.map((g, i) => (
+              <li key={i}>{g}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {h.suggestedRagQueries.length > 0 && (
+        <div className="mb-2 text-xs">
+          <span className="font-semibold text-slate-600 dark:text-slate-400">建议检索：</span>
+          <span className="ml-1">{h.suggestedRagQueries.join('；')}</span>
+        </div>
+      )}
+      {evaluation.optimizedAnswerScript && (
+        <div className="mt-2 pt-2 border-t border-amber-200/60 dark:border-amber-800/40">
+          <div className="text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">优化表述参考</div>
+          <div className="text-xs leading-relaxed whitespace-pre-wrap rounded-lg bg-white/60 dark:bg-slate-900/40 p-3">
+            {evaluation.optimizedAnswerScript}
+          </div>
+        </div>
+      )}
     </motion.div>
   );
 }

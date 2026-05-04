@@ -61,6 +61,16 @@ public class InterviewQuestionService {
         String category,
         List<String> followUps
     ) {}
+
+    private record FollowUpListDTO(
+        List<String> followUps
+    ) {}
+
+    private static final int FOLLOW_UP_RESUME_EXCERPT_CHARS = 8000;
+
+    private final PromptTemplate followUpSystemPromptTemplate;
+    private final PromptTemplate followUpUserPromptTemplate;
+    private final BeanOutputConverter<FollowUpListDTO> followUpOutputConverter;
     
     public InterviewQuestionService(
             ChatClient.Builder chatClientBuilder,
@@ -68,6 +78,8 @@ public class InterviewQuestionService {
             MultiSourceWebSearchService multiSourceWebSearchService,
             @Value("classpath:prompts/interview-question-system.st") Resource systemPromptResource,
             @Value("classpath:prompts/interview-question-user.st") Resource userPromptResource,
+            @Value("classpath:prompts/interview-followup-system.st") Resource followUpSystemResource,
+            @Value("classpath:prompts/interview-followup-user.st") Resource followUpUserResource,
             @Value("${app.interview.follow-up-count:1}") int followUpCount,
             @Value("${app.interview.job-search-context-max-chars:8000}") int jobSearchContextMaxChars) throws IOException {
         this.chatClient = chatClientBuilder.build();
@@ -75,9 +87,98 @@ public class InterviewQuestionService {
         this.multiSourceWebSearchService = multiSourceWebSearchService;
         this.systemPromptTemplate = new PromptTemplate(systemPromptResource.getContentAsString(StandardCharsets.UTF_8));
         this.userPromptTemplate = new PromptTemplate(userPromptResource.getContentAsString(StandardCharsets.UTF_8));
+        this.followUpSystemPromptTemplate = new PromptTemplate(followUpSystemResource.getContentAsString(StandardCharsets.UTF_8));
+        this.followUpUserPromptTemplate = new PromptTemplate(followUpUserResource.getContentAsString(StandardCharsets.UTF_8));
         this.outputConverter = new BeanOutputConverter<>(QuestionListDTO.class);
+        this.followUpOutputConverter = new BeanOutputConverter<>(FollowUpListDTO.class);
         this.followUpCount = Math.max(0, Math.min(followUpCount, MAX_FOLLOW_UP_COUNT));
         this.jobSearchContextMaxChars = Math.max(500, jobSearchContextMaxChars);
+    }
+
+    /**
+     * 每个主问题配置的追问条数（0 表示关闭追问）
+     */
+    public int getFollowUpCount() {
+        return followUpCount;
+    }
+
+    /**
+     * 追问类别展示名（与出题阶段一致）
+     */
+    public String formatFollowUpCategory(String category, int order) {
+        return buildFollowUpCategory(category, order);
+    }
+
+    /**
+     * 在候选人回答主问题后，根据其作答与简历生成追问文案列表（长度通常为 {@link #getFollowUpCount()}）。
+     */
+    public List<String> generateFollowUpsBasedOnAnswer(
+        String resumeText,
+        InterviewQuestionDTO mainQuestion,
+        String userAnswer
+    ) {
+        if (followUpCount <= 0 || mainQuestion == null || mainQuestion.isFollowUp()) {
+            return List.of();
+        }
+        String answer = userAnswer == null ? "" : userAnswer.trim();
+        String resume = resumeText == null ? "" : resumeText;
+        String excerpt = resume.length() > FOLLOW_UP_RESUME_EXCERPT_CHARS
+            ? resume.substring(0, FOLLOW_UP_RESUME_EXCERPT_CHARS) + "\n……（简历已截断）"
+            : resume;
+
+        Map<String, Object> systemVars = new HashMap<>();
+        systemVars.put("followUpCount", followUpCount);
+        String systemPromptBase = followUpSystemPromptTemplate.render(systemVars);
+        String systemPromptWithFormat = systemPromptBase + "\n\n" + followUpOutputConverter.getFormat();
+
+        Map<String, Object> userVars = new HashMap<>();
+        userVars.put("resumeExcerpt", excerpt.isEmpty() ? "（未提供简历文本）" : excerpt);
+        userVars.put("questionType", mainQuestion.type().name());
+        userVars.put("category", mainQuestion.category() == null ? "—" : mainQuestion.category());
+        userVars.put("mainQuestion", mainQuestion.question());
+        userVars.put("candidateAnswer", answer.isEmpty() ? "（候选人未填写有效文字）" : answer);
+        userVars.put("followUpCount", followUpCount);
+        String userPrompt = followUpUserPromptTemplate.render(userVars);
+
+        try {
+            FollowUpListDTO dto = structuredOutputInvoker.invoke(
+                chatClient,
+                systemPromptWithFormat,
+                userPrompt,
+                followUpOutputConverter,
+                ErrorCode.INTERVIEW_QUESTION_GENERATION_FAILED,
+                "追问生成失败：",
+                "结构化追问生成",
+                log
+            );
+            return normalizeFollowUpTexts(mainQuestion.question(), dto == null ? null : dto.followUps());
+        } catch (Exception e) {
+            log.warn("追问生成失败，改用默认模板: {}", e.getMessage());
+            return defaultFollowUpTexts(mainQuestion.question());
+        }
+    }
+
+    private List<String> normalizeFollowUpTexts(String mainQuestionText, List<String> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return defaultFollowUpTexts(mainQuestionText);
+        }
+        List<String> cleaned = raw.stream()
+            .filter(item -> item != null && !item.isBlank())
+            .map(String::trim)
+            .limit(followUpCount)
+            .collect(Collectors.toCollection(ArrayList::new));
+        while (cleaned.size() < followUpCount) {
+            cleaned.add(buildDefaultFollowUp(mainQuestionText, cleaned.size() + 1));
+        }
+        return cleaned;
+    }
+
+    private List<String> defaultFollowUpTexts(String mainQuestionText) {
+        List<String> out = new ArrayList<>(followUpCount);
+        for (int j = 1; j <= followUpCount; j++) {
+            out.add(buildDefaultFollowUp(mainQuestionText, j));
+        }
+        return out;
     }
     
     /**
@@ -242,20 +343,8 @@ public class InterviewQuestionService {
                 continue;
             }
             QuestionType type = parseQuestionType(q.type());
-            int mainQuestionIndex = index;
             questions.add(InterviewQuestionDTO.create(index++, q.question(), type, q.category(), false, null));
-
-            List<String> followUps = sanitizeFollowUps(q.followUps());
-            for (int i = 0; i < followUps.size(); i++) {
-                questions.add(InterviewQuestionDTO.create(
-                    index++,
-                    followUps.get(i),
-                    type,
-                    buildFollowUpCategory(q.category(), i + 1),
-                    true,
-                    mainQuestionIndex
-                ));
-            }
+            // 追问不在出题阶段展开，由 InterviewSessionService 在用户作答主问题后动态生成并插入
         }
         
         return questions;
@@ -301,32 +390,9 @@ public class InterviewQuestionService {
                 false,
                 null
             ));
-
-            int mainQuestionIndex = index - 1;
-            for (int j = 0; j < followUpCount; j++) {
-                questions.add(InterviewQuestionDTO.create(
-                    index++,
-                    buildDefaultFollowUp(mainQuestion, j + 1),
-                    type,
-                    buildFollowUpCategory(category, j + 1),
-                    true,
-                    mainQuestionIndex
-                ));
-            }
         }
         
         return questions;
-    }
-
-    private List<String> sanitizeFollowUps(List<String> followUps) {
-        if (followUpCount == 0 || followUps == null || followUps.isEmpty()) {
-            return List.of();
-        }
-        return followUps.stream()
-            .filter(item -> item != null && !item.isBlank())
-            .map(String::trim)
-            .limit(followUpCount)
-            .collect(Collectors.toList());
     }
 
     private String buildFollowUpCategory(String category, int order) {

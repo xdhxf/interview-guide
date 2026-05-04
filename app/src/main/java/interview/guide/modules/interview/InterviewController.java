@@ -74,6 +74,19 @@ public class InterviewController {
         SubmitAnswerResponse response = sessionService.submitAnswer(request);
         return Result.success(response);
     }
+
+    /**
+     * 单题作答即时评估（四维度分数、漏洞、知识库增强话术、智能体路由信号）
+     */
+    @PostMapping("/api/interview/sessions/{sessionId}/answer-evaluation")
+    @RateLimit(dimensions = {RateLimit.Dimension.GLOBAL}, count = 20)
+    public Result<InterviewAnswerEvaluationDTO> evaluateAnswer(
+            @PathVariable String sessionId,
+            @Valid @RequestBody EvaluateInterviewAnswerRequest body) {
+        log.info("单题评估: 会话{}, 题号{}", sessionId, body.getQuestionIndex());
+        InterviewAnswerEvaluationDTO dto = sessionService.evaluateAnswer(sessionId, body);
+        return Result.success(dto);
+    }
     
     /**
      * 生成面试报告
